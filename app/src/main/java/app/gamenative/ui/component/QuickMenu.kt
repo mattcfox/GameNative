@@ -58,6 +58,7 @@ import androidx.compose.material.icons.filled.Monitor
 import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.QueryStats
+import androidx.compose.material.icons.filled.Rotate90DegreesCcw
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
@@ -108,6 +109,7 @@ import app.gamenative.PluviaApp
 import app.gamenative.PrefManager
 import app.gamenative.R
 import app.gamenative.data.GyroSettings
+import app.gamenative.data.TouchpadRotationMode
 import app.gamenative.display.GameNativeDrm
 import app.gamenative.neuralscale.NeuralscaleSettings
 import app.gamenative.neuralscale.NeuralScalePayload
@@ -115,6 +117,7 @@ import app.gamenative.powercontrol.PowerManager
 import app.gamenative.ui.component.dialog.GyroSettingsDialog
 import app.gamenative.ui.component.dialog.OnScreenControllerSettingsDialog
 import app.gamenative.ui.component.dialog.ControlProfileLibraryDialog
+import app.gamenative.ui.component.dialog.SingleChoiceDialog
 import app.gamenative.ui.component.quickMenus.GamescopeQuickMenuTab
 import app.gamenative.neuralscale.NeuralscaleQuickMenuTab
 import app.gamenative.ui.component.quickMenus.PowerControlQuickMenuTab
@@ -159,6 +162,7 @@ object QuickMenuAction {
 
     // html5-only; the wine path never emits these.
     const val EDIT_OVERLAY = 18
+    const val TOUCHPAD_ROTATION = 19
 }
 
 private object QuickMenuTab {
@@ -208,6 +212,57 @@ private class GyroQuickMenuState(private val container: Container) {
     fun applyToCurrentView() {
         PluviaApp.inputControlsView?.setGyroSettings(settings)
     }
+}
+
+private class TouchpadRotationQuickMenuState {
+    var mode by mutableStateOf(PrefManager.touchpadRotationMode)
+        private set
+    var dialogOpen by mutableStateOf(false)
+        private set
+
+    val isActive: Boolean
+        get() = mode != TouchpadRotationMode.OFF
+
+    fun openDialog() {
+        dialogOpen = true
+    }
+
+    fun dismissDialog() {
+        dialogOpen = false
+    }
+
+    fun selectMode(selected: TouchpadRotationMode) {
+        mode = selected
+        PrefManager.touchpadRotationMode = selected
+        PluviaApp.touchpadView?.setTouchpadRotationMode(selected)
+        dialogOpen = false
+    }
+
+    fun onMenuVisibilityChanged(visible: Boolean) {
+        if (visible) {
+            mode = PrefManager.touchpadRotationMode
+        } else {
+            dialogOpen = false
+        }
+    }
+}
+
+@Composable
+private fun TouchpadRotationQuickMenuDialog(state: TouchpadRotationQuickMenuState) {
+    if (!state.dialogOpen) return
+    val rotationLabels = TouchpadRotationMode.entries.map { stringResource(it.labelResId) }
+    SingleChoiceDialog(
+        openDialog = true,
+        icon = Icons.Default.Rotate90DegreesCcw,
+        iconDescription = stringResource(R.string.touchpad_rotation_title),
+        title = stringResource(R.string.touchpad_rotation_title),
+        items = rotationLabels,
+        currentItem = state.mode.ordinal,
+        onSelected = { index ->
+            state.selectMode(TouchpadRotationMode.entries[index])
+        },
+        onDismiss = state::dismissDialog,
+    )
 }
 
 data class QuickMenuItem(
@@ -485,6 +540,7 @@ fun QuickMenu(
     // Kept here rather than plumbed through XServerScreen: that composable sits at the
     // dex verifier's register limit and extra locals can produce invalid bytecode.
     val gyroMenu = remember(container?.id) { container?.let(::GyroQuickMenuState) }
+    val touchpadRotationMenu = remember(container?.id) { TouchpadRotationQuickMenuState() }
 
     val controllerItems = buildList {
         // Steam Controller editors live behind a single root entry (most relevant when a Triton is connected).
@@ -575,6 +631,14 @@ fun QuickMenu(
                 labelResId = R.string.radial_menu,
                 accentColor = PluviaTheme.colors.accentPurple,
             )
+        )
+        add(
+            QuickMenuItem(
+                id = QuickMenuAction.TOUCHPAD_ROTATION,
+                icon = Icons.Default.Rotate90DegreesCcw,
+                labelResId = R.string.touchpad_rotation_title,
+                accentColor = PluviaTheme.colors.accentPurple,
+            ),
         )
         if (container != null) {
             add(
@@ -1271,12 +1335,16 @@ fun QuickMenu(
                                                         touchscreenEnabled
                                                     } else if (item.id == QuickMenuAction.SHOOTER_MODE) {
                                                         shooterEnabled
+                                                    } else if (item.id == QuickMenuAction.TOUCHPAD_ROTATION) {
+                                                        touchpadRotationMenu.isActive
                                                     } else {
                                                         item.id in activeToggleIds
                                                     },
                                                     onClick = {
                                                         if (item.id == QuickMenuAction.GYRO && gyroMenu != null) {
                                                             gyroMenu.setEnabled(!gyroEnabled)
+                                                        } else if (item.id == QuickMenuAction.TOUCHPAD_ROTATION) {
+                                                            touchpadRotationMenu.openDialog()
                                                         } else if (item.id == QuickMenuAction.CONTROL_PROFILES) {
                                                             controlProfileReturnFocusRequester = lastControllerFocusRequester
                                                             showControlProfiles = true
@@ -1334,6 +1402,8 @@ fun QuickMenu(
         }
     }
     }
+
+    TouchpadRotationQuickMenuDialog(touchpadRotationMenu)
 
     if (showGyroSettingsDialog && gyroMenu != null) {
         GyroSettingsDialog(
@@ -1409,7 +1479,10 @@ fun QuickMenu(
     }
 
     LaunchedEffect(isVisible, gyroMenu) {
-        if (isVisible) gyroMenu?.reloadFromContainer()
+        if (isVisible) {
+            gyroMenu?.reloadFromContainer()
+        }
+        touchpadRotationMenu.onMenuVisibilityChanged(isVisible)
     }
 
     // Immersive also re-requests content focus on every tab switch (its LB/RB cycling moves
